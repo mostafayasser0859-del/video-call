@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>تطبيق مكالمات فيديو - غرف خاصة</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #121212; color: white; margin: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; }
+        .container { text-align: center; background: #1e1e1e; padding: 30px; border-radius: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); width: 90%; max-width: 500px; }
+        .video-area { display: none; width: 100%; max-width: 1000px; }
+        .video-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-top: 20px; }
+        video { width: 100%; background: #000; border-radius: 12px; border: 2px solid #333; aspect-ratio: 16/9; }
+        
+        .btn { padding: 15px 25px; border-radius: 10px; border: none; cursor: pointer; font-weight: bold; font-size: 16px; transition: 0.3s; margin: 10px; width: 200px; }
+        .btn-create { background: #34a853; color: white; }
+        .btn-join { background: #4285f4; color: white; }
+        .btn-hangup { background: #ea4335; color: white; width: auto; }
+        
+        .input-group { margin-top: 20px; display: none; }
+        input { padding: 12px; border-radius: 8px; border: 1px solid #444; background: #222; color: white; text-align: center; width: 80%; font-size: 18px; margin-bottom: 10px; }
+        
+        .room-display { background: #333; padding: 15px; border-radius: 10px; margin-top: 20px; display: none; }
+        .room-number { font-size: 24px; color: #fb1; font-weight: bold; letter-spacing: 2px; }
+    </style>
+</head>
+<body>
+
+    <div id="setup" class="container">
+        <h1>مرحباً بك في VideoChat</h1>
+        <div id="mainButtons">
+            <button class="btn btn-create" onclick="showCreateRoom()">إنشاء غرفة جديدة</button>
+            <button class="btn btn-join" onclick="showJoinInput()">الانضمام لغرفة</button>
+        </div>
+
+        <div id="joinGroup" class="input-group">
+            <input type="text" id="roomInput" placeholder="أدخل كود الغرفة (6 أرقام)">
+            <button class="btn btn-join" onclick="joinRoomByCode()">دخول الآن</button>
+        </div>
+
+        <div id="roomDisplay" class="room-display">
+            <p>كود الغرفة الخاص بك هو:</p>
+            <div id="generatedCode" class="room-number">------</div>
+            <p style="font-size: 12px; color: #aaa;">شارك هذا الكود مع صديقك، وسنبدأ فور انضمامه</p>
+        </div>
+    </div>
+
+    <div id="callArea" class="video-area">
+        <div class="video-grid">
+            <video id="localVideo" autoplay playsinline muted></video>
+            <video id="remoteVideo" autoplay playsinline></video>
+        </div>
+        <div style="text-align: center; margin-top: 20px;">
+            <button class="btn btn-hangup" onclick="location.reload()">إنهاء المكالمة</button>
+        </div>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        const socket = io();
+        let localStream;
+        let peerConnection;
+        let currentRoomId;
+
+        const servers = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+
+        // 1. وظيفة إنشاء غرفة (توليد رقم عشوائي)
+        async function showCreateRoom() {
+            const randomCode = Math.floor(100000 + Math.random() * 900000).toString();
+            currentRoomId = randomCode;
+            
+            document.getElementById('mainButtons').style.display = 'none';
+            document.getElementById('roomDisplay').style.display = 'block';
+            document.getElementById('generatedCode').innerText = randomCode;
+
+            await startMedia();
+            socket.emit('join-room', currentRoomId);
+        }
+
+        // 2. وظيفة إظهار خانة الانضمام
+        function showJoinInput() {
+            document.getElementById('mainButtons').style.display = 'none';
+            document.getElementById('joinGroup').style.display = 'block';
+        }
+
+        // 3. وظيفة الانضمام باستخدام كود مكتوب
+        async function joinRoomByCode() {
+            const code = document.getElementById('roomInput').value;
+            if (code.length < 6) return alert("يرجى إدخال كود من 6 أرقام");
+            
+            currentRoomId = code;
+            await startMedia();
+            socket.emit('join-room', currentRoomId);
+        }
+
+        // تشغيل الكاميرا والميكروفون
+        async function startMedia() {
+            try {
+                localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+                document.getElementById('localVideo').srcObject = localStream;
+                document.getElementById('setup').style.display = 'none';
+                document.getElementById('callArea').style.display = 'block';
+            } catch (e) {
+                alert("خطأ: يرجى تفعيل الكاميرا");
+            }
+        }
+
+        // منطق WebRTC (كما هو في المثال السابق لربط الطرفين)
+        socket.on('user-connected', async () => {
+            peerConnection = createPeerConnection();
+            const offer = await peerConnection.createOffer();
+            await peerConnection.setLocalDescription(offer);
+            socket.emit('signal', { roomId: currentRoomId, signal: offer });
+        });
+
+        socket.on('signal', async (signal) => {
+            if (!peerConnection) peerConnection = createPeerConnection();
+            if (signal.type === 'offer') {
+                await peerConnection.setRemoteDescription(new RTCSessionDescription(signal));
+                const answer = await peerConnection.createAnswer();
+                await peerConnection.setLocalDescription(answer);
+                socket.emit('signal', { roomId: currentRoomId, signal: answer });
+            } else if (signal.type === 'answer') {
+                await peerConnection.setRemoteDescription(new RTCSessionDescription(signal));
+            } else if (signal.candidate) {
+                await peerConnection.addIceCandidate(new RTCIceCandidate(signal));
+            }
+        });
+
+        function createPeerConnection() {
+            const pc = new RTCPeerConnection(servers);
+            localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+            pc.onicecandidate = (e) => { if (e.candidate) socket.emit('signal', { roomId: currentRoomId, signal: e.candidate }); };
+            pc.ontrack = (e) => { document.getElementById('remoteVideo').srcObject = e.streams[0]; };
+            return pc;
+        }
+    </script>
+</body>
+</html>
